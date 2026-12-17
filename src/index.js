@@ -6,11 +6,10 @@ const multer = require('multer');
 const app = express();
 
 //CONEXIONES Y RUTAS
+const mongoose = require('mongoose');
 const connectDB = require('./config/db');//conexión a la bd
 const adminRouter = require('./routes/adminRoutes');
 const bodyParser = require('body-parser');
-const orderRouter = require('./routes/orderRoutes');
-// const userRouter = require('./routes/userRoutes');
 
 app.use(morgan('combined')); //Uso de morgan
 
@@ -19,8 +18,19 @@ require('dotenv').config(); //Lectura de variables de entorno
 app.use(express.json());
 
 //CONFIGURACIÓN DE CORS
+const defaultOrigins = [
+  'http://localhost:5000',
+  'http://localhost:5173',
+  'https://cocochoweb.vercel.app',
+  'https://www.cocochoweb.store'
+];
+const envOrigins = process.env.CORS_ORIGINS
+  ? process.env.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
+  : [];
+const allowedOrigins = Array.from(new Set([...defaultOrigins, ...envOrigins]));
+
 app.use(cors({
-    origin: ['http://localhost:5000','http://localhost:5173', 'https://705f-181-80-25-70.ngrok-free.app', 'https://cocochoweb.vercel.app', 'https://www.cocochoweb.store'],
+    origin: allowedOrigins,
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE",
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
@@ -28,10 +38,23 @@ app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
 //RUTAS
+app.get('/health', (req, res) => {
+  const dbStates = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting'
+  };
+  const readyState = mongoose.connection.readyState;
+  res.status(200).json({
+    status: 'ok',
+    dbState: readyState,
+    dbStatus: dbStates[readyState] || 'unknown'
+  });
+});
+
 app.use('/auth', adminRouter);
 app.use('/admin', adminRouter);
-app.use('/order', orderRouter )
-// app.use('/user', userRouter);
 
 // Manejar errores de multer
 app.use((err, req, res, next) => {
