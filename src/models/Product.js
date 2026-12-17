@@ -1,5 +1,4 @@
 const mongoose = require('mongoose');
-const Schema = mongoose.Schema;
 
 const productSchema = new mongoose.Schema({
   nombre: {type: String, required: true, trim: true},
@@ -10,7 +9,11 @@ const productSchema = new mongoose.Schema({
   descripcion: {type: String, required: true},
   talle: [{type: String}],
   imagenes: [{type: String, required: true}],
+  imagenesPublicIds: [{type: String}],
   carousel: [{type: String, enum: ['featured', 'seasonal', 'offer', 'null'], default: null}]
 }, {timestamps: true});
+
+productSchema.index({ categoria: 1 });
+productSchema.index({ carousel: 1 });
 
 module.exports = mongoose.model('Product', productSchema);

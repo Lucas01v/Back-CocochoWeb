@@ -1,36 +1,86 @@
 const Product = require('../models/Product');
-const cloudinary = require('../config/cloudinary');
+const {
+  uploadBufferToCloudinary,
+  destroyCloudinaryAsset
+} = require('../utils/cloudinaryHelper');
 
-// Crear un nuevo producto
-/* const createProduct = async (req, res) => {
-  try {
-    const product = new Product(req.body);
-    await product.save();
-    res.status(201).json({message: 'Producto creado exitosamente', producto: product});
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+const PRODUCT_FOLDER = 'cococho/products';
+
+/**
+ * Normaliza el campo talle aceptando array, JSON stringificado o texto separado por comas.
+ * @param {string|string[]|undefined|null} rawTalle
+ * @returns {string[]|undefined}
+ */
+const normalizeTalle = (rawTalle) => {
+  if (rawTalle === undefined || rawTalle === null) {
+    return undefined;
   }
-}; */
 
-const createProduct = async (req, res) => {
-  try {
-    const { nombre, stock, precio, promocion, categoria, descripcion, talle } = req.body;
-    let imagenes = [];
+  if (Array.isArray(rawTalle)) {
+    return rawTalle.map((item) => String(item).trim()).filter(Boolean);
+  }
 
-    if (req.files) {
-      const uploadPromises = req.files.map(file => {
-        return new Promise((resolve, reject) => {
-          cloudinary.uploader.upload_stream((error, result) => {
-            if (error) return reject(error);
-            resolve(result.secure_url);
-          }).end(file.buffer);
-        });
-      });
-
-      imagenes = await Promise.all(uploadPromises);
+  if (typeof rawTalle === 'string') {
+    const trimmed = rawTalle.trim();
+    if (!trimmed) {
+      return [];
     }
 
-    const product = new Product({ nombre, stock, precio, promocion, categoria, descripcion, talle, imagenes });
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => String(item).trim()).filter(Boolean);
+        }
+      } catch (_error) {
+        // Fallback a separación por comas si no es JSON válido
+      }
+    }
+
+    return trimmed.split(',').map((item) => item.trim()).filter(Boolean);
+  }
+
+  return [];
+};
+
+const uploadProductImages = async (files) => {
+  if (!files || files.length === 0) {
+    return { imagenes: [], imagenesPublicIds: [] };
+  }
+
+  const results = await Promise.all(
+    files.map((file) => uploadBufferToCloudinary(file.buffer, PRODUCT_FOLDER))
+  );
+
+  return {
+    imagenes: results.map((result) => result.secure_url),
+    imagenesPublicIds: results.map((result) => result.public_id)
+  };
+};
+
+// Crear un nuevo producto
+const createProduct = async (req, res) => {
+  try {
+    const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel } = req.body;
+    const { imagenes, imagenesPublicIds } = await uploadProductImages(req.files);
+
+    const productData = {
+      nombre,
+      stock,
+      precio,
+      promocion,
+      categoria,
+      descripcion,
+      talle: normalizeTalle(talle) ?? [],
+      imagenes,
+      imagenesPublicIds
+    };
+
+    if (carousel !== undefined) {
+      productData.carousel = carousel;
+    }
+
+    const product = new Product(productData);
     await product.save();
     res.status(201).json({ message: 'Producto creado exitosamente', producto: product });
   } catch (error) {
@@ -41,7 +91,7 @@ const createProduct = async (req, res) => {
 // Obtener todos los productos
 const getAllProducts = async (req, res) => {
   try {
-    const products = await Product.find();
+    const products = await Product.find().select('-__v').lean();
     res.status(200).json(products);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -51,7 +101,7 @@ const getAllProducts = async (req, res) => {
 // Obtener un producto por ID
 const getProductById = async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findById(req.params.id).select('-__v').lean();
     if (!product) {
       return res.status(404).json({ message: 'Producto no encontrado' });
     }
@@ -64,33 +114,46 @@ const getProductById = async (req, res) => {
 // Actualizar un producto por ID
 const updateProduct = async (req, res) => {
   try {
-    const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel } = req.body;
-    let imagenes = [];
-
-    if (req.files) {
-      const uploadPromises = req.files.map(file => {
-        return new Promise((resolve, reject) => {
-          cloudinary.uploader.upload_stream((error, result) => {
-            if (error) return reject(error);
-            resolve(result.secure_url);
-          }).end(file.buffer);
-        });
-      });
-
-      imagenes = await Promise.all(uploadPromises);
+    const existingProduct = await Product.findById(req.params.id);
+    if (!existingProduct) {
+      return res.status(404).json({ message: 'Producto no encontrado' });
     }
 
-    const updatedProductData = { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel };
-    
-    // Solo agregar imágenes si se han subido nuevas
+    const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel } = req.body;
+    const updatedProductData = {};
+
+    if (nombre !== undefined) updatedProductData.nombre = nombre;
+    if (stock !== undefined) updatedProductData.stock = stock;
+    if (precio !== undefined) updatedProductData.precio = precio;
+    if (promocion !== undefined) updatedProductData.promocion = promocion;
+    if (categoria !== undefined) updatedProductData.categoria = categoria;
+    if (descripcion !== undefined) updatedProductData.descripcion = descripcion;
+    if (carousel !== undefined) updatedProductData.carousel = carousel;
+
+    const normalizedTalle = normalizeTalle(talle);
+    if (normalizedTalle !== undefined) {
+      updatedProductData.talle = normalizedTalle;
+    }
+
+    const { imagenes, imagenesPublicIds } = await uploadProductImages(req.files);
     if (imagenes.length > 0) {
       updatedProductData.imagenes = imagenes;
+      updatedProductData.imagenesPublicIds = imagenesPublicIds;
     }
 
-    const product = await Product.findByIdAndUpdate(req.params.id, updatedProductData, { new: true, runValidators: true });
+    const product = await Product.findByIdAndUpdate(
+      req.params.id,
+      updatedProductData,
+      { new: true, runValidators: true }
+    )
+      .select('-__v')
+      .lean();
 
-    if (!product) {
-      return res.status(404).json({ message: 'Producto no encontrado' });
+    if (imagenes.length > 0) {
+      const previousAssets = (existingProduct.imagenes || []).map(
+        (url, idx) => existingProduct.imagenesPublicIds?.[idx] || url
+      );
+      await Promise.all(previousAssets.map((asset) => destroyCloudinaryAsset(asset)));
     }
 
     res.status(200).json({ message: 'Producto actualizado exitosamente', producto: product });
@@ -106,10 +169,16 @@ const deleteProduct = async (req, res) => {
     if (!product) {
       return res.status(404).json({ message: 'Producto no encontrado' });
     }
+
+    const assetsToDelete = (product.imagenes || []).map(
+      (url, idx) => product.imagenesPublicIds?.[idx] || url
+    );
+    await Promise.all(assetsToDelete.map((asset) => destroyCloudinaryAsset(asset)));
+
     res.status(200).json({ message: 'Producto eliminado' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 };
 
-module.exports = { createProduct, getAllProducts, getProductById ,updateProduct, deleteProduct};
+module.exports = { createProduct, getAllProducts, getProductById, updateProduct, deleteProduct };

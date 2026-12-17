@@ -1,71 +1,85 @@
 const Image = require('../models/Image');
-const cloudinary = require('../config/cloudinary');
+const {
+  extractPublicIdFromUrl,
+  uploadBufferToCloudinary,
+  destroyCloudinaryAsset
+} = require('../utils/cloudinaryHelper');
 
-const updateImage = async (req, res) => {
+const CAROUSEL_FOLDER = 'cococho/carousel';
+
+const getImages = async (req, res) => {
   try {
-    const { id } = req.params;
-
-    // Verifica el ID del parámetro
-    console.log('ID recibido:', id);
-
-    // Encuentra la imagen en la base de datos
-    const image = await Image.findById(id);
-    if (!image) {
-      console.log('Imagen no encontrada con ID:', id);
-      return res.status(404).json({ message: 'Imagen no encontrada' });
-    }
-
-    // Verifica que se haya cargado un archivo
-    console.log('Archivo recibido:', req.file);
-    if (!req.file) {
-      return res.status(400).json({ message: 'No se ha cargado ningún archivo' });
-    }
-
-    // Elimina la imagen anterior de Cloudinary
-    const public_id = image.url.split('/').pop().split('.')[0]; // Extrae el public_id de la URL
-    console.log('ID público de la imagen a eliminar:', public_id);
-    await cloudinary.uploader.destroy(public_id);
-
-    // Sube la nueva imagen a Cloudinary
-    const result = await new Promise((resolve, reject) => {
-      cloudinary.uploader.upload_stream(
-        { resource_type: 'image' },
-        (error, result) => {
-          if (error) {
-            console.error('Error al subir imagen a Cloudinary:', error);
-            reject(error);
-          } else {
-            console.log('Resultado de la carga en Cloudinary:', result);
-            resolve(result);
-          }
-        }
-      ).end(req.file.buffer); // Pasar el buffer del archivo
-    });
-
-    // Actualiza la URL de la imagen en la base de datos
-    image.url = result.secure_url;
-    await image.save();
-
-    res.status(200).json({ message: 'Imagen actualizada con éxito', image });
+    const images = await Image.find().select('-__v').lean();
+    res.status(200).json(images);
   } catch (error) {
-    console.error('Error en el controlador de actualización de imagen:', error);
+    console.error('Error al obtener imágenes del carrusel:', error.message);
     res.status(500).json({ message: error.message });
   }
 };
 
-module.exports = { updateImage };
-
-  
-  const getImages = async (req, res) => {
-    try {
-      const images = await Image.find();
-      console.log('Fetched images:', images); // Log para verificar
-      res.status(200).json(images);
-    } catch (error) {
-      console.error('Error fetching images:', error); // Log para errores
-      res.status(500).json({ message: error.message });
+const createImage = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'No se ha cargado ningún archivo' });
     }
-  };
-  
-  
-  module.exports = { updateImage, getImages };
+
+    const result = await uploadBufferToCloudinary(req.file.buffer, CAROUSEL_FOLDER);
+    const image = new Image({
+      url: result.secure_url,
+      public_id: result.public_id
+    });
+    await image.save();
+
+    res.status(201).json({ message: 'Imagen creada con éxito', image });
+  } catch (error) {
+    console.error('Error al crear imagen del carrusel:', error.message);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const updateImage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const image = await Image.findById(id);
+    if (!image) {
+      return res.status(404).json({ message: 'Imagen no encontrada' });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ message: 'No se ha cargado ningún archivo' });
+    }
+
+    const previousAsset = image.public_id || extractPublicIdFromUrl(image.url);
+    const result = await uploadBufferToCloudinary(req.file.buffer, CAROUSEL_FOLDER);
+
+    image.url = result.secure_url;
+    image.public_id = result.public_id;
+    await image.save();
+
+    await destroyCloudinaryAsset(previousAsset);
+
+    res.status(200).json({ message: 'Imagen actualizada con éxito', image });
+  } catch (error) {
+    console.error('Error al actualizar imagen del carrusel:', error.message);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const deleteImage = async (req, res) => {
+  try {
+    const image = await Image.findByIdAndDelete(req.params.id);
+    if (!image) {
+      return res.status(404).json({ message: 'Imagen no encontrada' });
+    }
+
+    const assetToDelete = image.public_id || extractPublicIdFromUrl(image.url);
+    await destroyCloudinaryAsset(assetToDelete);
+
+    res.status(200).json({ message: 'Imagen eliminada con éxito' });
+  } catch (error) {
+    console.error('Error al eliminar imagen del carrusel:', error.message);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+module.exports = { getImages, createImage, updateImage, deleteImage };

@@ -1,7 +1,7 @@
 const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct } = require('../controllers/productController');
-const { getImages, updateImage } = require('../controllers/imageController');
+const { getImages, createImage, updateImage, deleteImage } = require('../controllers/imageController');
 const { login } = require('../controllers/authController');
 const { verifyAdminToken } = require('../middlewares/authMiddleware');
 const upload = require('../middlewares/multer');
@@ -60,7 +60,9 @@ adminRouter.delete('/products/delete/:id', verifyAdminToken, mongoIdParamValidat
 
 // CARRUSEL DE IMÁGENES
 adminRouter.get('/images', getImages); // Listar imágenes
-adminRouter.put('/images/:id', verifyAdminToken, mongoIdParamValidation, upload.single('image'), updateImage); // Cargar imágen
+adminRouter.post('/images', verifyAdminToken, upload.single('image'), createImage); // Crear imagen
+adminRouter.put('/images/:id', verifyAdminToken, mongoIdParamValidation, upload.single('image'), updateImage); // Actualizar imagen
+adminRouter.delete('/images/:id', verifyAdminToken, mongoIdParamValidation, deleteImage); // Eliminar imagen
 
 // CARRUSELES DE PRODUCTOS
 adminRouter.get('/products/carousel/:type', getProductsByCarousel); // Obtener productos del carrusel
