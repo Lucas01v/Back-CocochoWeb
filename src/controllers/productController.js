@@ -3,6 +3,10 @@ const {
   uploadBufferToCloudinary,
   destroyCloudinaryAsset
 } = require('../utils/cloudinaryHelper');
+const {
+  MAX_CAROUSEL_ITEMS,
+  parseAndValidateCarousel
+} = require('../utils/carouselHelper');
 
 const PRODUCT_FOLDER = 'cococho/products';
 
@@ -58,10 +62,31 @@ const uploadProductImages = async (files) => {
   };
 };
 
+const validateCarouselLimits = async (carousels, excludeProductId = null) => {
+  for (const type of carousels) {
+    const query = excludeProductId
+      ? { carousel: type, _id: { $ne: excludeProductId } }
+      : { carousel: type };
+
+    const count = await Product.countDocuments(query);
+    if (count >= MAX_CAROUSEL_ITEMS) {
+      return `El carrusel "${type}" ya alcanzó el máximo de ${MAX_CAROUSEL_ITEMS} productos.`;
+    }
+  }
+  return null;
+};
+
 // Crear un nuevo producto
 const createProduct = async (req, res) => {
   try {
     const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel } = req.body;
+    const normalizedCarousel = parseAndValidateCarousel(carousel) ?? [];
+
+    const limitError = await validateCarouselLimits(normalizedCarousel);
+    if (limitError) {
+      return res.status(400).json({ message: limitError });
+    }
+
     const { imagenes, imagenesPublicIds } = await uploadProductImages(req.files);
 
     const productData = {
@@ -72,13 +97,10 @@ const createProduct = async (req, res) => {
       categoria,
       descripcion,
       talle: normalizeTalle(talle) ?? [],
+      carousel: normalizedCarousel,
       imagenes,
       imagenesPublicIds
     };
-
-    if (carousel !== undefined) {
-      productData.carousel = carousel;
-    }
 
     const product = new Product(productData);
     await product.save();
@@ -128,7 +150,15 @@ const updateProduct = async (req, res) => {
     if (promocion !== undefined) updatedProductData.promocion = promocion;
     if (categoria !== undefined) updatedProductData.categoria = categoria;
     if (descripcion !== undefined) updatedProductData.descripcion = descripcion;
-    if (carousel !== undefined) updatedProductData.carousel = carousel;
+
+    const normalizedCarousel = parseAndValidateCarousel(carousel);
+    if (normalizedCarousel !== undefined) {
+      const limitError = await validateCarouselLimits(normalizedCarousel, req.params.id);
+      if (limitError) {
+        return res.status(400).json({ message: limitError });
+      }
+      updatedProductData.carousel = normalizedCarousel;
+    }
 
     const normalizedTalle = normalizeTalle(talle);
     if (normalizedTalle !== undefined) {

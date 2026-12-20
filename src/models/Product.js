@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { VALID_CAROUSELS } = require('../utils/carouselHelper');
 
 const productSchema = new mongoose.Schema({
   nombre: {type: String, required: true, trim: true},
@@ -10,7 +11,10 @@ const productSchema = new mongoose.Schema({
   talle: [{type: String}],
   imagenes: [{type: String, required: true}],
   imagenesPublicIds: [{type: String}],
-  carousel: [{type: String, enum: ['featured', 'seasonal', 'offer', 'null'], default: null}]
+  carousel: {
+    type: [{ type: String, enum: VALID_CAROUSELS }],
+    default: []
+  }
 }, {timestamps: true});
 
 productSchema.index({ categoria: 1 });

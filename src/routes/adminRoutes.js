@@ -5,7 +5,8 @@ const { getImages, createImage, updateImage, deleteImage } = require('../control
 const { login } = require('../controllers/authController');
 const { verifyAdminToken } = require('../middlewares/authMiddleware');
 const upload = require('../middlewares/multer');
-const getProductsByCarousel = require('../controllers/carruselController');
+const { getProductsByCarousel, getCarouselCounts } = require('../controllers/carruselController');
+const { VALID_CAROUSELS, parseAndValidateCarousel } = require('../utils/carouselHelper');
 const adminRouter = express.Router();
 
 const validateRequest = (req, res, next) => {
@@ -22,6 +23,20 @@ const loginValidation = [
   validateRequest
 ];
 
+const carouselBodyValidation = body('carousel')
+  .optional()
+  .custom((value) => {
+    parseAndValidateCarousel(value);
+    return true;
+  });
+
+const carouselTypeValidation = [
+  param('type')
+    .isIn(VALID_CAROUSELS)
+    .withMessage(`Tipo de carrusel inválido. Valores permitidos: ${VALID_CAROUSELS.join(', ')}`),
+  validateRequest
+];
+
 const createProductValidation = [
   body('nombre').trim().notEmpty().withMessage('El nombre es requerido'),
   body('stock').isInt({ min: 0 }).withMessage('El stock debe ser un entero mayor o igual a 0'),
@@ -29,6 +44,7 @@ const createProductValidation = [
   body('promocion').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('La promoción debe ser un número mayor o igual a 0'),
   body('categoria').trim().notEmpty().withMessage('La categoría es requerida'),
   body('descripcion').trim().notEmpty().withMessage('La descripción es requerida'),
+  carouselBodyValidation,
   validateRequest
 ];
 
@@ -40,6 +56,7 @@ const updateProductValidation = [
   body('promocion').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('La promoción debe ser un número mayor o igual a 0'),
   body('categoria').optional().trim().notEmpty().withMessage('La categoría no puede estar vacía'),
   body('descripcion').optional().trim().notEmpty().withMessage('La descripción no puede estar vacía'),
+  carouselBodyValidation,
   validateRequest
 ];
 
@@ -53,6 +70,8 @@ adminRouter.post('/login', loginValidation, login);
 
 // PRODUCTOS
 adminRouter.get('/products', getAllProducts); // Obtener todos los productos
+adminRouter.get('/products/carousel/counts', verifyAdminToken, getCarouselCounts); // Obtener cupos de carruseles (admin)
+adminRouter.get('/products/carousel/:type', carouselTypeValidation, getProductsByCarousel); // Obtener productos del carrusel
 adminRouter.get('/products/:id', getProductById); // Obtener un producto por ID
 adminRouter.post('/products/create', verifyAdminToken, upload.array('imagenes', 2), createProductValidation, createProduct); // Crear un nuevo producto
 adminRouter.patch('/products/update/:id', verifyAdminToken, upload.array('imagenes', 2), updateProductValidation, updateProduct); // Actualizar un producto por ID
@@ -63,8 +82,5 @@ adminRouter.get('/images', getImages); // Listar imágenes
 adminRouter.post('/images', verifyAdminToken, upload.single('image'), createImage); // Crear imagen
 adminRouter.put('/images/:id', verifyAdminToken, mongoIdParamValidation, upload.single('image'), updateImage); // Actualizar imagen
 adminRouter.delete('/images/:id', verifyAdminToken, mongoIdParamValidation, deleteImage); // Eliminar imagen
-
-// CARRUSELES DE PRODUCTOS
-adminRouter.get('/products/carousel/:type', getProductsByCarousel); // Obtener productos del carrusel
 
 module.exports = adminRouter;
