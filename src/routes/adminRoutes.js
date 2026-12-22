@@ -1,6 +1,6 @@
 const express = require('express');
 const { body, param, validationResult } = require('express-validator');
-const { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct } = require('../controllers/productController');
+const { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, parseImagePlan } = require('../controllers/productController');
 const { getImages, createImage, updateImage, deleteImage } = require('../controllers/imageController');
 const { login } = require('../controllers/authController');
 const { verifyAdminToken } = require('../middlewares/authMiddleware');
@@ -27,6 +27,13 @@ const carouselBodyValidation = body('carousel')
   .optional()
   .custom((value) => {
     parseAndValidateCarousel(value);
+    return true;
+  });
+
+const imagePlanBodyValidation = body('imagePlan')
+  .optional()
+  .custom((value) => {
+    parseImagePlan(value);
     return true;
   });
 
@@ -57,6 +64,7 @@ const updateProductValidation = [
   body('categoria').optional().trim().notEmpty().withMessage('La categoría no puede estar vacía'),
   body('descripcion').optional().trim().notEmpty().withMessage('La descripción no puede estar vacía'),
   carouselBodyValidation,
+  imagePlanBodyValidation,
   validateRequest
 ];
 
