@@ -30,6 +30,13 @@ const carouselBodyValidation = body('carousel')
     return true;
   });
 
+const imagePlanBodyValidation = body('imagePlan')
+  .optional()
+  .custom((value) => {
+    parseImagePlan(value);
+    return true;
+  });
+
 const carouselTypeValidation = [
   param('type')
     .isIn(VALID_CAROUSELS)
@@ -57,6 +64,7 @@ const updateProductValidation = [
   body('categoria').optional().trim().notEmpty().withMessage('La categoría no puede estar vacía'),
   body('descripcion').optional().trim().notEmpty().withMessage('La descripción no puede estar vacía'),
   carouselBodyValidation,
+  imagePlanBodyValidation,
   validateRequest
 ];
 

@@ -63,6 +63,79 @@ const uploadProductImages = async (files) => {
   };
 };
 
+const cleanupUploadedAssets = async (publicIds) => {
+  if (!publicIds || publicIds.length === 0) {
+    return;
+  }
+  await Promise.all(publicIds.map((publicId) => destroyCloudinaryAsset(publicId)));
+};
+
+/**
+ * Parsea y valida el plan granular de imágenes recibido en multipart/form-data.
+ * @param {string|Array|undefined} rawImagePlan
+ * @returns {Array<{type: 'existing', url: string}|{type: 'new', fileIndex: number}>|undefined}
+ */
+const parseImagePlan = (rawImagePlan) => {
+  if (rawImagePlan === undefined) {
+    return undefined;
+  }
+
+  let parsed;
+  if (Array.isArray(rawImagePlan)) {
+    parsed = rawImagePlan;
+  } else if (typeof rawImagePlan === 'string') {
+    const trimmed = rawImagePlan.trim();
+    if (!trimmed) {
+      throw new Error('imagePlan debe ser un JSON válido.');
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_error) {
+      throw new Error('imagePlan debe ser un JSON válido.');
+    }
+  } else {
+    throw new Error('Formato inválido para imagePlan.');
+  }
+
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 2) {
+    throw new Error('imagePlan debe ser un arreglo de entre 1 y 2 elementos.');
+  }
+
+  const seenUrls = new Set();
+  const seenFileIndices = new Set();
+
+  return parsed.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Cada elemento de imagePlan debe ser un objeto válido.');
+    }
+
+    if (item.type === 'existing') {
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!url) {
+        throw new Error('Cada imagen existente en imagePlan debe incluir una url válida.');
+      }
+      if (seenUrls.has(url)) {
+        throw new Error('imagePlan no puede contener URLs duplicadas.');
+      }
+      seenUrls.add(url);
+      return { type: 'existing', url };
+    }
+
+    if (item.type === 'new') {
+      if (!Number.isInteger(item.fileIndex) || item.fileIndex < 0) {
+        throw new Error('Cada imagen nueva en imagePlan debe incluir un fileIndex entero mayor o igual a 0.');
+      }
+      if (seenFileIndices.has(item.fileIndex)) {
+        throw new Error('imagePlan no puede contener fileIndex duplicados.');
+      }
+      seenFileIndices.add(item.fileIndex);
+      return { type: 'new', fileIndex: item.fileIndex };
+    }
+
+    throw new Error('Cada elemento de imagePlan debe tener type "existing" o "new".');
+  });
+};
+
 const validateCarouselLimits = async (carousels, excludeProductId = null) => {
   for (const type of carousels) {
     const query = excludeProductId
@@ -104,7 +177,12 @@ const createProduct = async (req, res) => {
     };
 
     const product = new Product(productData);
-    await product.save();
+    try {
+      await product.save();
+    } catch (dbError) {
+      await cleanupUploadedAssets(imagenesPublicIds);
+      throw dbError;
+    }
     res.status(201).json({ message: 'Producto creado exitosamente', producto: product });
   } catch (error) {
     res.status(400).json({ message: error.message });
@@ -168,7 +246,7 @@ const updateProduct = async (req, res) => {
       return res.status(404).json({ message: 'Producto no encontrado' });
     }
 
-    const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel } = req.body;
+    const { nombre, stock, precio, promocion, categoria, descripcion, talle, carousel, imagePlan } = req.body;
     const updatedProductData = {};
 
     if (nombre !== undefined) updatedProductData.nombre = nombre;
@@ -192,25 +270,88 @@ const updateProduct = async (req, res) => {
       updatedProductData.talle = normalizedTalle;
     }
 
-    const { imagenes, imagenesPublicIds } = await uploadProductImages(req.files);
-    if (imagenes.length > 0) {
-      updatedProductData.imagenes = imagenes;
-      updatedProductData.imagenesPublicIds = imagenesPublicIds;
+    const parsedImagePlan = parseImagePlan(imagePlan);
+    const files = req.files || [];
+    let uploadedPublicIds = [];
+    let assetsToDestroy = [];
+
+    if (parsedImagePlan !== undefined) {
+      // Caso A: actualización granular según imagePlan
+      const existingImages = existingProduct.imagenes || [];
+      const existingPublicIds = existingProduct.imagenesPublicIds || [];
+      const keptOriginalIndices = new Set();
+
+      for (const item of parsedImagePlan) {
+        if (item.type === 'existing') {
+          const origIdx = existingImages.indexOf(item.url);
+          if (origIdx === -1) {
+            return res.status(400).json({
+              message: `La imagen existente "${item.url}" no pertenece al producto.`
+            });
+          }
+          keptOriginalIndices.add(origIdx);
+        }
+      }
+
+      const newItems = parsedImagePlan.filter((item) => item.type === 'new');
+      const hasInvalidFileIndex = newItems.some((item) => item.fileIndex >= files.length);
+      if (newItems.length !== files.length || hasInvalidFileIndex) {
+        return res.status(400).json({
+          message: 'Los índices de archivos nuevos en imagePlan no coinciden con las imágenes adjuntas.'
+        });
+      }
+
+      const uploaded = await uploadProductImages(files);
+      uploadedPublicIds = uploaded.imagenesPublicIds;
+
+      const nextImagenes = [];
+      const nextImagenesPublicIds = [];
+      for (const item of parsedImagePlan) {
+        if (item.type === 'existing') {
+          const origIdx = existingImages.indexOf(item.url);
+          nextImagenes.push(existingImages[origIdx]);
+          nextImagenesPublicIds.push(existingPublicIds[origIdx] || '');
+        } else {
+          nextImagenes.push(uploaded.imagenes[item.fileIndex]);
+          nextImagenesPublicIds.push(uploaded.imagenesPublicIds[item.fileIndex]);
+        }
+      }
+
+      updatedProductData.imagenes = nextImagenes;
+      updatedProductData.imagenesPublicIds = nextImagenesPublicIds;
+
+      assetsToDestroy = existingImages
+        .map((url, idx) => (!keptOriginalIndices.has(idx) ? (existingPublicIds[idx] || url) : null))
+        .filter(Boolean);
+    } else {
+      // Caso B: retrocompatibilidad cuando no se envía imagePlan
+      const uploaded = await uploadProductImages(files);
+      if (uploaded.imagenes.length > 0) {
+        uploadedPublicIds = uploaded.imagenesPublicIds;
+        updatedProductData.imagenes = uploaded.imagenes;
+        updatedProductData.imagenesPublicIds = uploaded.imagenesPublicIds;
+        assetsToDestroy = (existingProduct.imagenes || []).map(
+          (url, idx) => existingProduct.imagenesPublicIds?.[idx] || url
+        );
+      }
     }
 
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
-      updatedProductData,
-      { new: true, runValidators: true }
-    )
-      .select('-__v')
-      .lean();
+    let product;
+    try {
+      product = await Product.findByIdAndUpdate(
+        req.params.id,
+        updatedProductData,
+        { new: true, runValidators: true }
+      )
+        .select('-__v')
+        .lean();
+    } catch (dbError) {
+      await cleanupUploadedAssets(uploadedPublicIds);
+      throw dbError;
+    }
 
-    if (imagenes.length > 0) {
-      const previousAssets = (existingProduct.imagenes || []).map(
-        (url, idx) => existingProduct.imagenesPublicIds?.[idx] || url
-      );
-      await Promise.all(previousAssets.map((asset) => destroyCloudinaryAsset(asset)));
+    if (assetsToDestroy.length > 0) {
+      await Promise.all(assetsToDestroy.map((asset) => destroyCloudinaryAsset(asset)));
     }
 
     res.status(200).json({ message: 'Producto actualizado exitosamente', producto: product });
@@ -238,4 +379,11 @@ const deleteProduct = async (req, res) => {
   }
 };
 
-module.exports = { createProduct, getAllProducts, getProductById, updateProduct, deleteProduct };
+module.exports = {
+  createProduct,
+  getAllProducts,
+  getProductById,
+  updateProduct,
+  deleteProduct,
+  parseImagePlan
+};
