@@ -22,7 +22,7 @@ const defaultOrigins = [
   'http://localhost:5000',
   'http://localhost:5173',
   'https://cocochoweb.vercel.app',
-  'https://www.cocochoweb.store'
+  'https://www.cocochoweb.shop'
 ];
 const envOrigins = process.env.CORS_ORIGINS
   ? process.env.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
