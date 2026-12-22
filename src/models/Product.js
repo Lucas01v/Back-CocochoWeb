@@ -17,6 +17,7 @@ const productSchema = new mongoose.Schema({
   }
 }, {timestamps: true});
 
+productSchema.index({ nombre: 1 });
 productSchema.index({ categoria: 1 });
 productSchema.index({ carousel: 1 });
 

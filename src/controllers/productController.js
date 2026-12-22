@@ -7,6 +7,7 @@ const {
   MAX_CAROUSEL_ITEMS,
   parseAndValidateCarousel
 } = require('../utils/carouselHelper');
+const { buildAccentInsensitiveRegex } = require('../utils/searchHelper');
 
 const PRODUCT_FOLDER = 'cococho/products';
 
@@ -191,7 +192,33 @@ const createProduct = async (req, res) => {
 // Obtener todos los productos
 const getAllProducts = async (req, res) => {
   try {
-    const products = await Product.find().select('-__v').lean();
+    const { search, limit, inStock } = req.query;
+    const filter = {};
+
+    if (typeof search === 'string' && search.trim()) {
+      const regex = buildAccentInsensitiveRegex(search);
+      filter.$or = [
+        { nombre: regex },
+        { categoria: regex },
+        { descripcion: regex }
+      ];
+    }
+
+    if (inStock === true) {
+      filter.stock = { $gt: 0 };
+    }
+
+    const projection = limit !== undefined
+      ? 'nombre precio promocion imagenes categoria stock'
+      : '-__v';
+
+    const query = Product.find(filter).select(projection);
+
+    if (limit !== undefined) {
+      query.limit(limit);
+    }
+
+    const products = await query.lean();
     res.status(200).json(products);
   } catch (error) {
     res.status(500).json({ message: error.message });

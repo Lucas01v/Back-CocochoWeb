@@ -1,6 +1,6 @@
 const express = require('express');
-const { body, param, validationResult } = require('express-validator');
-const { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, parseImagePlan } = require('../controllers/productController');
+const { body, param, query, validationResult } = require('express-validator');
+const { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct } = require('../controllers/productController');
 const { getImages, createImage, updateImage, deleteImage } = require('../controllers/imageController');
 const { login } = require('../controllers/authController');
 const { verifyAdminToken } = require('../middlewares/authMiddleware');
@@ -73,11 +73,31 @@ const mongoIdParamValidation = [
   validateRequest
 ];
 
+const getProductsQueryValidation = [
+  query('search')
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ max: 80 })
+    .withMessage('La búsqueda no puede superar los 80 caracteres'),
+  query('limit')
+    .optional()
+    .isInt({ min: 1, max: 50 })
+    .withMessage('El límite debe ser un entero entre 1 y 50')
+    .toInt(),
+  query('inStock')
+    .optional()
+    .isBoolean()
+    .withMessage('inStock debe ser un booleano')
+    .toBoolean(),
+  validateRequest
+];
+
 // Login
 adminRouter.post('/login', loginValidation, login);
 
 // PRODUCTOS
-adminRouter.get('/products', getAllProducts); // Obtener todos los productos
+adminRouter.get('/products', getProductsQueryValidation, getAllProducts); // Obtener todos los productos
 adminRouter.get('/products/carousel/counts', verifyAdminToken, getCarouselCounts); // Obtener cupos de carruseles (admin)
 adminRouter.get('/products/carousel/:type', carouselTypeValidation, getProductsByCarousel); // Obtener productos del carrusel
 adminRouter.get('/products/:id', getProductById); // Obtener un producto por ID
